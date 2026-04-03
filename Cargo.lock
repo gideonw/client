@@ -1292,17 +1292,23 @@ name = "dragonfly-client-init"
 version = "1.3.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "clap",
  "dragonfly-client",
  "dragonfly-client-config",
  "dragonfly-client-core",
  "dragonfly-client-util",
+ "http 1.4.0",
+ "http-body-util",
+ "hyper 1.8.1",
+ "hyper-util",
  "serde_json",
  "tempfile",
  "tokio",
  "toml_edit 0.25.5+spec-1.1.0",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
