@@ -18,6 +18,7 @@ use dragonfly_client_config::dfinit::{Config, ContainerRuntimeConfig};
 use dragonfly_client_core::Result;
 use tracing::{info, instrument};
 
+pub mod bottlerocket;
 pub mod containerd;
 pub mod crio;
 pub mod docker;
@@ -30,6 +31,7 @@ enum Engine {
     Docker(docker::Docker),
     Crio(crio::CRIO),
     Podman(podman::Podman),
+    Bottlerocket(bottlerocket::Bottlerocket),
 }
 
 /// ContainerRuntime represents the container runtime manager.
@@ -56,6 +58,7 @@ impl ContainerRuntime {
             Some(Engine::Docker(docker)) => docker.run().await,
             Some(Engine::Crio(crio)) => crio.run().await,
             Some(Engine::Podman(podman)) => podman.run().await,
+            Some(Engine::Bottlerocket(bottlerocket)) => bottlerocket.run().await,
         }
     }
 
@@ -75,6 +78,12 @@ impl ContainerRuntime {
                 }
                 ContainerRuntimeConfig::Podman(podman) => {
                     Engine::Podman(podman::Podman::new(podman.clone(), config.proxy.clone()))
+                }
+                ContainerRuntimeConfig::Bottlerocket(bottlerocket) => {
+                    Engine::Bottlerocket(bottlerocket::Bottlerocket::new(
+                        bottlerocket.clone(),
+                        config.proxy.clone(),
+                    ))
                 }
             };
 
