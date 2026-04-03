@@ -57,6 +57,12 @@ fn default_container_runtime_podman_config_path() -> PathBuf {
     PathBuf::from("/etc/containers/registries.conf")
 }
 
+/// default_container_runtime_bottlerocket_api_socket_path is the default Bottlerocket API socket path.
+#[inline]
+fn default_container_runtime_bottlerocket_api_socket_path() -> PathBuf {
+    PathBuf::from("/run/api.sock")
+}
+
 /// default_container_runtime_crio_unqualified_search_registries is the default unqualified search registries of cri-o,
 /// refer to https://github.com/containers/image/blob/main/docs/containers-registries.conf.5.md#global-settings.
 #[inline]
@@ -208,6 +214,32 @@ pub struct Docker {
     pub config_path: PathBuf,
 }
 
+/// BottlerocketRegistry is the registry mirror configuration for Bottlerocket.
+#[derive(Debug, Clone, Default, Validate, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BottlerocketRegistry {
+    /// registry is the registry host name, such as "docker.io", "ghcr.io", etc.
+    pub registry: String,
+
+    /// endpoint is the list of mirror endpoints for this registry.
+    /// If empty, the proxy address will be used as the endpoint.
+    pub endpoint: Vec<String>,
+}
+
+/// Bottlerocket is the AWS Bottlerocket configuration for dfinit.
+/// Bottlerocket uses an API-based configuration model instead of filesystem config files.
+/// Settings are modified via HTTP requests to a Unix domain socket.
+#[derive(Debug, Clone, Default, Validate, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Bottlerocket {
+    /// api_socket_path is the path to the Bottlerocket API Unix domain socket.
+    #[serde(default = "default_container_runtime_bottlerocket_api_socket_path")]
+    pub api_socket_path: PathBuf,
+
+    /// registries is the list of registry mirrors to configure in Bottlerocket.
+    pub registries: Vec<BottlerocketRegistry>,
+}
+
 /// ContainerRuntime is the container runtime configuration for dfinit.
 #[derive(Debug, Clone, Default, Validate, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -223,6 +255,7 @@ pub enum ContainerRuntimeConfig {
     Docker(Docker),
     CRIO(CRIO),
     Podman(Podman),
+    Bottlerocket(Bottlerocket),
 }
 
 /// Serialize is the implementation of the Serialize trait for ContainerRuntimeConfig.
@@ -252,6 +285,11 @@ impl Serialize for ContainerRuntimeConfig {
                 state.serialize_field("podman", &cfg)?;
                 state.end()
             }
+            ContainerRuntimeConfig::Bottlerocket(ref cfg) => {
+                let mut state = serializer.serialize_struct("bottlerocket", 1)?;
+                state.serialize_field("bottlerocket", &cfg)?;
+                state.end()
+            }
         }
     }
 }
@@ -268,6 +306,7 @@ impl<'de> Deserialize<'de> for ContainerRuntimeConfig {
             docker: Option<Docker>,
             crio: Option<CRIO>,
             podman: Option<Podman>,
+            bottlerocket: Option<Bottlerocket>,
         }
 
         let helper = ContainerRuntimeHelper::deserialize(deserializer)?;
@@ -287,10 +326,14 @@ impl<'de> Deserialize<'de> for ContainerRuntimeConfig {
                 podman: Some(podman),
                 ..
             } => Ok(ContainerRuntimeConfig::Podman(podman)),
+            ContainerRuntimeHelper {
+                bottlerocket: Some(bottlerocket),
+                ..
+            } => Ok(ContainerRuntimeConfig::Bottlerocket(bottlerocket)),
             _ => {
                 use serde::de::Error;
                 Err(D::Error::custom(
-                    "expected containerd or docker or crio or podman",
+                    "expected containerd or docker or crio or podman or bottlerocket",
                 ))
             }
         }
@@ -372,6 +415,10 @@ mod tests {
         assert_eq!(
             default_container_runtime_podman_config_path(),
             Path::new("/etc/containers/registries.conf")
+        );
+        assert_eq!(
+            default_container_runtime_bottlerocket_api_socket_path(),
+            Path::new("/run/api.sock")
         );
     }
 
@@ -553,6 +600,54 @@ containerRuntime:
                 ],
                 c.registries
             );
+        } else {
+            panic!("failed to deserialize");
+        }
+    }
+
+    #[test]
+    fn deserialize_container_runtime_bottlerocket_correctly() {
+        let raw_data = r#"
+            proxy:
+                addr: "hello"
+            containerRuntime:
+                bottlerocket:
+                    apiSocketPath: "/custom/api.sock"
+                    registries:
+                        - registry: "docker.io"
+                          endpoint: ["http://127.0.0.1:65001"]
+                        - registry: "ghcr.io"
+                          endpoint: []
+        "#;
+        let cfg: Config = serde_yaml::from_str(raw_data).expect("failed to deserialize");
+        if let Some(ContainerRuntimeConfig::Bottlerocket(b)) = cfg.container_runtime.config {
+            assert_eq!(PathBuf::from("/custom/api.sock"), b.api_socket_path);
+            assert_eq!(2, b.registries.len());
+            assert_eq!("docker.io", b.registries[0].registry);
+            assert_eq!(
+                vec!["http://127.0.0.1:65001".to_string()],
+                b.registries[0].endpoint
+            );
+            assert_eq!("ghcr.io", b.registries[1].registry);
+            assert!(b.registries[1].endpoint.is_empty());
+        } else {
+            panic!("failed to deserialize");
+        }
+    }
+
+    #[test]
+    fn deserialize_container_runtime_bottlerocket_defaults() {
+        let raw_data = r#"
+            proxy:
+                addr: "hello"
+            containerRuntime:
+                bottlerocket:
+                    registries: []
+        "#;
+        let cfg: Config = serde_yaml::from_str(raw_data).expect("failed to deserialize");
+        if let Some(ContainerRuntimeConfig::Bottlerocket(b)) = cfg.container_runtime.config {
+            assert_eq!(PathBuf::from("/run/api.sock"), b.api_socket_path);
+            assert!(b.registries.is_empty());
         } else {
             panic!("failed to deserialize");
         }
